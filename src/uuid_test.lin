@@ -1,0 +1,36 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+import std.rand
+
+@Test
+fun TestUuidV4AndRoundTrip(t: *testing.Test) {
+	var rng = rand.Rng.Seed(42 as U64)
+	let u1 = V4(var rng)
+	let u2 = V4(var rng)
+	t.Equal(u1.Version(), 4)
+	t.Assert(!u1.IsNil(), "v4 must not be nil")
+	t.Assert(!u1.Equals(u2), "consecutive v4 UUIDs must differ")
+	let text = u1.ToString()
+	t.Equal(text.Len(), 36)
+	t.Assert(IsValid(text), "formatted v4 must be valid")
+	let parsed = match Parse(text) {
+		.Ok(u) => u
+		.Err(_) => Nil()
+	}
+	t.Assert(u1.Equals(parsed), "parsed UUID must equal original")
+}
+
+@Test
+fun TestUuidV7OrderingAndValidation(t: *testing.Test) {
+	var rng = rand.Rng.Seed(99 as U64)
+	let a = V7(1700000000000 as U64, var rng)
+	let b = V7(1700000001000 as U64, var rng)
+	t.Equal(a.Version(), 7)
+	t.Equal(b.Version(), 7)
+	t.Assert(a.ToString() < b.ToString(), "UUID v7 must sort chronologically")
+	t.Assert(Nil().IsNil(), "Nil() must be nil")
+	t.Equal(Nil().ToString(), "00000000-0000-0000-0000-000000000000")
+	t.Assert(!IsValid("not-a-uuid"), "invalid string must be rejected")
+	t.Assert(!IsValid("00000000-0000-0000-0000-00000000000g"), "non-hex must be rejected")
+}

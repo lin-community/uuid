@@ -1,0 +1,159 @@
+//! Pure-Lin RFC 9562 UUID v4 (random) and UUID v7 (time-ordered) generator and parser.
+
+import std.rand
+import std.time
+
+/// A 128-bit universally unique identifier (RFC 9562).
+pub struct Uuid {
+	pub bytes: Array[U8, 16]
+}
+
+fun HexDigit(n: I64) -> String {
+	let table = "0123456789abcdef"
+	table.Slice(n & 15, (n & 15) + 1)
+}
+
+fun ParseHexNibble(b: U8) -> I64 {
+	if b >= b'0' && b <= b'9' { return (b - b'0') as I64 }
+	if b >= b'a' && b <= b'f' { return 10 + ((b - b'a') as I64) }
+	if b >= b'A' && b <= b'F' { return 10 + ((b - b'A') as I64) }
+	-1
+}
+
+/// Returns the all-zero Nil UUID (`00000000-0000-0000-0000-000000000000`).
+pub fun Nil() -> Uuid {
+	Uuid{ bytes: Array[U8, 16].Zero() }
+}
+
+/// Generates a random RFC 9562 UUID v4 using the provided `rng`.
+pub fun V4(var rng: rand.Rng) -> Uuid {
+	var b = Array[U8, 16].Zero()
+	let hi = rng.NextU64()
+	let lo = rng.NextU64()
+	var i = 0
+	for i < 8 {
+		let sh = ((7 - i) * 8) as U64
+		b[i] = ((hi >> sh) & (0xFF as U64)) as U8
+		b[8 + i] = ((lo >> sh) & (0xFF as U64)) as U8
+		i += 1
+	}
+	// Version 4 (0100xxxx) and RFC 4122/9562 variant (10xxxxxx)
+	b[6] = ((b[6] & (0x0F as U8)) | (0x40 as U8)) as U8
+	b[8] = ((b[8] & (0x3F as U8)) | (0x80 as U8)) as U8
+	Uuid{ bytes: b }
+}
+
+/// Generates a random UUID v4 seeded from the system clock.
+pub fun NewV4() -> Uuid {
+	var rng = rand.Rng.New()
+	V4(var rng)
+}
+
+/// Generates a time-ordered RFC 9562 UUID v7 from a 48-bit millisecond timestamp and `rng`.
+pub fun V7(unixMs: U64, var rng: rand.Rng) -> Uuid {
+	var b = Array[U8, 16].Zero()
+	b[0] = ((unixMs >> (40 as U64)) & (0xFF as U64)) as U8
+	b[1] = ((unixMs >> (32 as U64)) & (0xFF as U64)) as U8
+	b[2] = ((unixMs >> (24 as U64)) & (0xFF as U64)) as U8
+	b[3] = ((unixMs >> (16 as U64)) & (0xFF as U64)) as U8
+	b[4] = ((unixMs >> (8 as U64)) & (0xFF as U64)) as U8
+	b[5] = (unixMs & (0xFF as U64)) as U8
+	let r0 = rng.NextU64()
+	let r1 = rng.NextU64()
+	b[6] = (((r0 >> (8 as U64)) & (0x0F as U64)) | (0x70 as U64)) as U8
+	b[7] = (r0 & (0xFF as U64)) as U8
+	var i = 0
+	for i < 8 {
+		let sh = ((7 - i) * 8) as U64
+		b[8 + i] = ((r1 >> sh) & (0xFF as U64)) as U8
+		i += 1
+	}
+	b[8] = ((b[8] & (0x3F as U8)) | (0x80 as U8)) as U8
+	Uuid{ bytes: b }
+}
+
+/// Generates a time-ordered UUID v7 using the current monotonic/clock milliseconds.
+pub fun NewV7() -> Uuid {
+	var rng = rand.Rng.New()
+	let ms = (time.NowNanos() / 1000000) as U64
+	V7(ms, var rng)
+}
+
+/// Parses a canonical 36-character hyphenated UUID string (`xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`).
+pub fun Parse(s: String) -> Uuid ! String {
+	if s.Len() != 36 {
+		return .Err("uuid: expected 36 characters")
+	}
+	if s.ByteAt(8) != b'-' || s.ByteAt(13) != b'-' || s.ByteAt(18) != b'-' || s.ByteAt(23) != b'-' {
+		return .Err("uuid: invalid hyphen positions")
+	}
+	var b = Array[U8, 16].Zero()
+	var bi = 0
+	var i = 0
+	for i < 36 {
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			i += 1
+			continue
+		}
+		let hi = ParseHexNibble(s.ByteAt(i))
+		let lo = ParseHexNibble(s.ByteAt(i + 1))
+		if hi < 0 || lo < 0 {
+			return .Err("uuid: invalid hex character")
+		}
+		b[bi] = ((hi << 4) | lo) as U8
+		bi += 1
+		i += 2
+	}
+	.Ok(Uuid{ bytes: b })
+}
+
+/// Returns `true` if `s` is a valid canonical hyphenated UUID string.
+pub fun IsValid(s: String) -> Bool {
+	match Parse(s) {
+		.Ok(_) => true
+		.Err(_) => false
+	}
+}
+
+def Uuid {
+	/// Formats this UUID as a lowercase canonical 36-character hyphenated string.
+	pub fun ToString(self) -> String {
+		let sb = StringBuilder.New()
+		var i = 0
+		for i < 16 {
+			if i == 4 || i == 6 || i == 8 || i == 10 {
+				sb.Append("-")
+			}
+			let v = self.bytes[i] as I64
+			sb.Append(HexDigit((v >> 4) & 15))
+			sb.Append(HexDigit(v & 15))
+			i += 1
+		}
+		sb.Build()
+	}
+
+	/// Returns the UUID version nibble (e.g. `4` or `7`).
+	pub fun Version(self) -> I64 {
+		((self.bytes[6] as I64) >> 4) & 15
+	}
+
+	/// Returns `true` if all 16 bytes are zero.
+	pub fun IsNil(self) -> Bool {
+		var i = 0
+		for i < 16 {
+			if self.bytes[i] != (0 as U8) { return false }
+			i += 1
+		}
+		true
+	}
+
+	/// Returns `true` if two UUIDs have identical bytes.
+	pub fun Equals(self, other: Uuid) -> Bool {
+		var i = 0
+		for i < 16 {
+			if self.bytes[i] != other.bytes[i] { return false }
+			i += 1
+		}
+		true
+	}
+}
