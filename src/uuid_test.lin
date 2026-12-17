@@ -4,7 +4,7 @@ import std.testing
 import std.rand
 
 @Test
-fun TestUuidV4AndRoundTrip(t: *testing.Test) {
+fun TestUuidV4AndRoundTrip(t: ^testing.Test) {
 	var rng = rand.Rng.Seed(42 as U64)
 	let u1 = V4(var rng)
 	let u2 = V4(var rng)
@@ -22,7 +22,7 @@ fun TestUuidV4AndRoundTrip(t: *testing.Test) {
 }
 
 @Test
-fun TestUuidV7OrderingAndValidation(t: *testing.Test) {
+fun TestUuidV7OrderingAndValidation(t: ^testing.Test) {
 	var rng = rand.Rng.Seed(99 as U64)
 	let a = V7(1700000000000 as U64, var rng)
 	let b = V7(1700000001000 as U64, var rng)
