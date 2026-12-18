@@ -6,7 +6,7 @@ Pure-Lin RFC 9562 UUID v4 (random) and UUID v7 (time-ordered) generator and pars
 
 ```toml
 [dependencies]
-"mogud/uuid" = "0.1.0"
+"lin-community/uuid" = "0.1.0"
 ```
 
 ## Usage
