@@ -1,6 +1,9 @@
 [package]
 name = "uuid"
-version = "0.1.0"
+version = "0.1.1"
 entry = "src"
+description = "Pure-Lin RFC 9562 UUID v4 (random) and UUID v7 (time-ordered) generator and parser."
+description_zh = "纯 Lin RFC 9562 UUID v4/v7 生成与解析器。"
+license = "Apache-2.0"
 
 [dependencies]
