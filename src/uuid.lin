@@ -72,11 +72,36 @@ pub fun V7(unixMs: U64, var rng: rand.Rng) -> Uuid {
 	Uuid{ bytes: b }
 }
 
-/// Generates a time-ordered UUID v7 using the current monotonic/clock milliseconds.
+/// Generates a time-ordered RFC 9562 UUID v7 using Unix epoch milliseconds and OS CSPRNG entropy.
+///
+/// Panics if the OS cryptographic random source fails.
 pub fun NewV7() -> Uuid {
-	var rng = rand.Rng.New()
-	let ms = (time.NowNanos() / 1000000) as U64
-	V7(ms, var rng)
+	let rawMs = time.SystemTime.Now().UnixMillis()
+	let ms = if rawMs < 0 { 0 as U64 } else { rawMs as U64 }
+	let entropy = match rand.RandomBytes(10) {
+		.Ok(bs) => bs
+		.Err(e) => panic "uuid: OS CSPRNG unavailable: ${e.ToString()}"
+	}
+	if entropy.Len() != 10 {
+		panic "uuid: OS CSPRNG returned unexpected byte count"
+	}
+	var b = Array[U8, 16].Zero()
+	b[0] = (ms >> 40 as U64 & 0xFF as U64) as U8
+	b[1] = (ms >> 32 as U64 & 0xFF as U64) as U8
+	b[2] = (ms >> 24 as U64 & 0xFF as U64) as U8
+	b[3] = (ms >> 16 as U64 & 0xFF as U64) as U8
+	b[4] = (ms >> 8 as U64 & 0xFF as U64) as U8
+	b[5] = (ms & 0xFF as U64) as U8
+	// Version 7 (0111xxxx) and RFC 9562 variant (10xxxxxx) filled with OS CSPRNG entropy.
+	b[6] = (entropy[0] & 0x0F as U8 | 0x70 as U8) as U8
+	b[7] = entropy[1]
+	b[8] = (entropy[2] & 0x3F as U8 | 0x80 as U8) as U8
+	var i = 0
+	for i < 7 {
+		b[9 + i] = entropy[3 + i]
+		i += 1
+	}
+	Uuid{ bytes: b }
 }
 
 /// Parses a canonical 36-character hyphenated UUID string (`xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`).
