@@ -2,6 +2,29 @@
 
 import std.testing
 import std.rand
+import std.time
+
+fun ExtractV7Millis(u: Uuid) -> I64 {
+	var ts = 0 as U64
+	var i = 0
+	for i < 6 {
+		ts = ts << 8 as U64 | u.bytes[i] as U64
+		i += 1
+	}
+	ts as I64
+}
+
+fun HasNonZeroV7Entropy(u: Uuid) -> Bool {
+	if u.bytes[6] & 0x0F as U8 != 0 as U8 { return true }
+	if u.bytes[7] != 0 as U8 { return true }
+	if u.bytes[8] & 0x3F as U8 != 0 as U8 { return true }
+	var i = 9
+	for i < 16 {
+		if u.bytes[i] != 0 as U8 { return true }
+		i += 1
+	}
+	false
+}
 
 @Test
 fun TestUuidV4AndRoundTrip(t: ^testing.Test) {
@@ -33,4 +56,47 @@ fun TestUuidV7OrderingAndValidation(t: ^testing.Test) {
 	t.Equal(Nil().ToString(), "00000000-0000-0000-0000-000000000000")
 	t.Assert(!IsValid("not-a-uuid"), "invalid string must be rejected")
 	t.Assert(!IsValid("00000000-0000-0000-0000-00000000000g"), "non-hex must be rejected")
+}
+
+@Test
+fun TestNewV7Rfc9562AndEntropy(t: ^testing.Test) {
+	let nowMs = time.SystemTime.Now().UnixMillis()
+	let sample = NewV7()
+	let text = sample.ToString()
+	t.Equal(text.Len(), 36)
+	t.Assert(IsValid(text), "formatted NewV7 must be valid")
+	t.Equal(sample.Version(), 7)
+	t.Equal(sample.bytes[8] as I64 >> 6 & 3, 2, "variant must be RFC 9562 10xx")
+	t.Equal(text.ByteAt(14), b'7', "canonical version char must be '7'")
+	let variantChar = text.ByteAt(19)
+	t.Assert(variantChar == b'8' || variantChar == b'9' || variantChar == b'a' || variantChar == b'b', "canonical variant char must be 8/9/a/b")
+	let parsed = match Parse(text) {
+		.Ok(u) => u
+		.Err(_) => Nil()
+	}
+	t.Assert(sample.Equals(parsed), "parsed NewV7 must equal original")
+
+	let sampleTs = ExtractV7Millis(sample)
+	let diff = if sampleTs >= nowMs { sampleTs - nowMs } else { nowMs - sampleTs }
+	t.Assert(diff < 60000, "NewV7 timestamp must be within 60s of Unix epoch ms")
+
+	var seen: Map[String, Bool] = [:]
+	var orRand = 0 as U8
+	var i = 0
+	for i < 1000 {
+		let u = NewV7()
+		t.Equal(u.Version(), 7)
+		t.Equal(u.bytes[8] as I64 >> 6 & 3, 2, "variant must be RFC 9562 10xx")
+		let ts = ExtractV7Millis(u)
+		let d = if ts >= nowMs { ts - nowMs } else { nowMs - ts }
+		t.Assert(d < 60000, "NewV7 timestamp must track Unix epoch ms")
+		t.Assert(HasNonZeroV7Entropy(u), "NewV7 random tail must be non-zero")
+		orRand = (orRand | u.bytes[6] & 0x0F as U8 | u.bytes[7] | u.bytes[8] & 0x3F as U8 | u.bytes[9] | u.bytes[10] | u.bytes[11] | u.bytes[12] | u.bytes[13] | u.bytes[14] | u.bytes[15]) as U8
+		let s = u.ToString()
+		t.Assert(!seen.Has(s), "NewV7 produced duplicate UUID")
+		seen.Set(s, true)
+		i += 1
+	}
+	t.Equal(seen.Len(), 1000)
+	t.Assert(orRand != 0 as U8, "aggregated entropy must be non-zero")
 }
