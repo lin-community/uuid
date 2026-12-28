@@ -1,0 +1,33 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.rand
+import std.testing
+
+@Bench
+fun BenchUuidV4(b: ^testing.Bench) {
+	let rng = box rand.Rng.New()
+	b.Iter { =>
+		let u = V4(var *rng)
+		b.Keep(u.Version())
+	}
+}
+
+@Bench
+fun BenchUuidToString(b: ^testing.Bench) {
+	var rng = rand.Rng.New()
+	let u = V4(var rng)
+	b.SetBytes(36)
+	b.Iter { => b.Keep(u.ToString().Len()) }
+}
+
+@Bench
+fun BenchUuidParse(b: ^testing.Bench) {
+	let s = "550e8400-e29b-41d4-a716-446655440000"
+	b.SetBytes(36)
+	b.Iter { =>
+		match Parse(s) {
+			.Ok(u) => b.Keep(u.Version())
+			.Err(_) => panic "unexpected parse error"
+		}
+	}
+}
