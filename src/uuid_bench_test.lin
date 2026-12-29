@@ -13,11 +13,75 @@ fun BenchUuidV4(b: ^testing.Bench) {
 }
 
 @Bench
+fun BenchUuidNewV4(b: ^testing.Bench) {
+	b.Iter { =>
+		let u = NewV4()
+		b.Keep(u.Version())
+	}
+}
+
+@Bench
+fun BenchUuidV7(b: ^testing.Bench) {
+	let rng = box rand.Rng.New()
+	b.Iter { =>
+		let u = V7(1700000000000u64, var *rng)
+		b.Keep(u.Version())
+	}
+}
+
+@Bench
+fun BenchUuidNewV7(b: ^testing.Bench) {
+	b.Iter { =>
+		let u = NewV7()
+		b.Keep(u.Version())
+	}
+}
+
+@Bench
+fun BenchUuidV3(b: ^testing.Bench) {
+	let ns = NamespaceDns()
+	b.Iter { =>
+		let u = V3String(ns, "www.example.com")
+		b.Keep(u.Version())
+	}
+}
+
+@Bench
+fun BenchUuidV5(b: ^testing.Bench) {
+	let ns = NamespaceDns()
+	b.Iter { =>
+		let u = V5String(ns, "www.example.com")
+		b.Keep(u.Version())
+	}
+}
+
+@Bench
 fun BenchUuidToString(b: ^testing.Bench) {
 	var rng = rand.Rng.New()
 	let u = V4(var rng)
 	b.SetBytes(36)
 	b.Iter { => b.Keep(u.ToString().Len()) }
+}
+
+@Bench
+fun BenchUuidFormatInto(b: ^testing.Bench) {
+	var rng = rand.Rng.New()
+	let u = V4(var rng)
+	let sb = StringBuilder.WithCapacity(64)
+	b.SetBytes(36)
+	b.Iter { =>
+		sb.Clear()
+		u.FormatInto(sb)
+		b.Keep(sb.Len())
+	}
+}
+
+@Bench
+fun BenchUuidToUrn(b: ^testing.Bench) {
+	var rng = rand.Rng.New()
+	let u = V4(var rng)
+	b.SetBytes(45)
+	b.Iter { => b.Keep(u.ToUrn().Len()) }
 }
 
 @Bench
@@ -28,6 +92,18 @@ fun BenchUuidParse(b: ^testing.Bench) {
 		match Parse(s) {
 			.Ok(u) => b.Keep(u.Version())
 			.Err(_) => panic "unexpected parse error"
+		}
+	}
+}
+
+@Bench
+fun BenchUuidParseUrn(b: ^testing.Bench) {
+	let s = "urn:uuid:550e8400-e29b-41d4-a716-446655440000"
+	b.SetBytes(45)
+	b.Iter { =>
+		match ParseUrn(s) {
+			.Ok(u) => b.Keep(u.Version())
+			.Err(_) => panic "unexpected parse urn error"
 		}
 	}
 }

@@ -95,3 +95,59 @@ fun TestUuidBytesMaxAndUrn(t: ^testing.Test) {
 		}
 	}
 }
+
+@Test
+fun TestZeroAllocSliceAndFormatHelpersAndStreamingV3V5(t: ^testing.Test) {
+	let u5 = V5String(NamespaceDns(), "www.example.com")
+	let expectedStr = "2ed6657d-e927-568b-95e1-2665a8aea6a2"
+	let expectedUrn = "urn:uuid:2ed6657d-e927-568b-95e1-2665a8aea6a2"
+
+	// FormatBytes / FormatInto / ParseSlice round-trip
+	let raw36 = u5.FormatBytes()
+	t.Equal(String.FromBytes(raw36.AsSlice()), expectedStr)
+	let parsedSlice = t.AssertOk(ParseSlice(raw36.AsSlice()))
+	t.Assert(parsedSlice == u5, "ParseSlice round-trip")
+
+	let sb = StringBuilder.WithCapacity(64)
+	u5.FormatInto(sb)
+	t.Equal(sb.Build(), expectedStr)
+
+	// FormatUrnBytes / FormatUrnInto / ParseUrnSlice round-trip
+	let raw45 = u5.FormatUrnBytes()
+	t.Equal(String.FromBytes(raw45.AsSlice()), expectedUrn)
+	let parsedUrn = t.AssertOk(ParseUrnSlice(raw45.AsSlice()))
+	t.Assert(parsedUrn == u5, "ParseUrnSlice round-trip")
+
+	sb.Clear()
+	u5.FormatUrnInto(sb)
+	t.Equal(sb.Build(), expectedUrn)
+
+	// Non-ASCII byte with matching low bits in URN prefix must be rejected
+	let badUrnBytes: Array[U8, 45] = [
+		0xF5u8, b'r', b'n', b':', b'u', b'u', b'i', b'd', b':', b'2', b'e', b'd', b'6', b'6', b'5',
+		b'7', b'd', b'-', b'e', b'9', b'2', b'7', b'-', b'5', b'6', b'8', b'b', b'-', b'9', b'5',
+		b'e', b'1', b'-', b'2', b'6', b'6', b'5', b'a', b'8', b'a', b'e', b'a', b'6', b'a', b'2',
+	]
+	if let .Ok(_) = ParseUrnSlice(badUrnBytes.AsSlice()) {
+		t.Fail("non-ASCII URN prefix must be rejected")
+	}
+
+	// Streaming MD5 (V3) & SHA-1 (V5) padding boundaries:
+	// ns (16 bytes) + name length hitting pos=55, 56, 57, 64, 128 bytes.
+	// Independently cross-checked against Python uuid.uuid3 / uuid.uuid5 (RFC 9562).
+	let ns = NamespaceDns()
+	let s39 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" // 16+39 = 55 bytes (fits 1 block)
+	let s40 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" // 16+40 = 56 bytes (triggers 2-block pad)
+	let s48 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" // 16+48 = 64 bytes (exact block)
+	let s120 = s40 + s40 + s40 // 16+120 = 136 bytes (multi-block direct fast path)
+
+	t.Equal(V3String(ns, s39).ToString(), "96cb729a-b665-38ba-b98f-a35a1d044728")
+	t.Equal(V3String(ns, s40).ToString(), "13c085b8-0e53-35ed-bd46-f814ae2cd6cf")
+	t.Equal(V3String(ns, s48).ToString(), "12adee6c-b187-318d-82d2-f934bf55422b")
+	t.Equal(V3String(ns, s120).ToString(), "567f49f4-9056-3562-8f19-624786e8cd1c")
+
+	t.Equal(V5String(ns, s39).ToString(), "5824f981-4282-59d4-9716-acb6d741350e")
+	t.Equal(V5String(ns, s40).ToString(), "39f39c20-db47-5131-8879-62f8f67f9014")
+	t.Equal(V5String(ns, s48).ToString(), "7280cc42-274a-5c4a-91fc-ae23f853eeb7")
+	t.Equal(V5String(ns, s120).ToString(), "49904e19-4ad3-559a-9752-2e407633e28f")
+}
