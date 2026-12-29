@@ -1,0 +1,97 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+@Test
+fun TestRfc9562VectorsV1V3V5V6V8(t: ^testing.Test) {
+	let node: Array[U8, 6] = [0x9Fu8, 0x6Bu8, 0xDEu8, 0xCEu8, 0xD8u8, 0x46u8]
+	// RFC 9562 Appendix A.1 (UUIDv1)
+	let u1 = V1(0x1EC9414C232AB00u64, 0x33C8u16, node)
+	t.Equal(u1.Version(), 1)
+	t.Equal(u1.Variant(), 2)
+	t.Equal(u1.ToString(), "c232ab00-9414-11ec-b3c8-9f6bdeced846")
+
+	// RFC 9562 Appendix A.2 (UUIDv3, MD5, DNS, "www.example.com")
+	let u3 = V3String(NamespaceDns(), "www.example.com")
+	t.Equal(u3.Version(), 3)
+	t.Equal(u3.Variant(), 2)
+	t.Equal(u3.ToString(), "5df41881-3aed-3515-88a7-2f4a814cf09e")
+
+	// RFC 9562 Appendix A.4 (UUIDv5, SHA-1, DNS, "www.example.com")
+	let u5 = V5String(NamespaceDns(), "www.example.com")
+	t.Equal(u5.Version(), 5)
+	t.Equal(u5.Variant(), 2)
+	t.Equal(u5.ToString(), "2ed6657d-e927-568b-95e1-2665a8aea6a2")
+
+	// RFC 9562 Appendix A.5 (UUIDv6, reordered Gregorian timestamp)
+	let u6 = V6(0x1EC9414C232AB00u64, 0x33C8u16, node)
+	t.Equal(u6.Version(), 6)
+	t.Equal(u6.Variant(), 2)
+	t.Equal(u6.ToString(), "1ec9414c-232a-6b00-b3c8-9f6bdeced846")
+
+	// Chronological ordering of V6
+	let u6Later = V6(0x1EC9414C232AB01u64, 0x33C8u16, node)
+	t.Assert(u6.ToString() < u6Later.ToString(), "UUIDv6 must sort chronologically")
+
+	// Gregorian epoch helper sanity check
+	let gTs = UnixMillisToGregorian100ns(1700000000000u64)
+	t.Assert(gTs > GREGORIAN_UNIX_OFFSET_100NS)
+
+	// UUIDv8 custom bits with enforced version=8 and variant=10xx
+	var raw = Array[U8, 16].Zero()
+	var i = 0
+	for i < 16 {
+		raw[i] = 0xFFu8
+		i += 1
+	}
+	let u8 = V8(raw)
+	t.Equal(u8.Version(), 8)
+	t.Equal(u8.Variant(), 2)
+	t.Equal(u8.ToString(), "ffffffff-ffff-8fff-bfff-ffffffffffff")
+
+	// Different namespaces produce different V5 UUIDs
+	t.Assert(!V5String(NamespaceUrl(), "https://example.com").Equals(V5String(NamespaceOid(), "https://example.com")))
+	t.Assert(!V5String(NamespaceX500(), "CN=Lin").IsNil())
+}
+
+@Test
+fun TestUuidBytesMaxAndUrn(t: ^testing.Test) {
+	let m = Max()
+	t.Equal(m.ToString(), "ffffffff-ffff-ffff-ffff-ffffffffffff")
+	let mb = m.ToBytes()
+	t.Assert(FromBytes(mb).Equals(m), "FromBytes/ToBytes round-trip")
+	match FromSlice(mb.AsSlice()) {
+		.Ok(u) => t.Assert(u.Equals(m))
+		.Err(e) => t.Fail(e)
+	}
+	match FromSlice(mb.AsSlice()[0..15]) {
+		.Ok(_) => t.Fail("15-byte slice must fail")
+		.Err(_) => {}
+	}
+
+	let u5 = V5String(NamespaceDns(), "www.example.com")
+	let urn = u5.ToUrn()
+	t.Equal(urn, "urn:uuid:2ed6657d-e927-568b-95e1-2665a8aea6a2")
+	match ParseUrn(urn) {
+		.Ok(u) => t.Assert(u.Equals(u5))
+		.Err(e) => t.Fail(e)
+	}
+	match ParseUrn("URN:UUID:2ED6657D-E927-568B-95E1-2665A8AEA6A2") {
+		.Ok(u) => t.Assert(u.Equals(u5))
+		.Err(e) => t.Fail(e)
+	}
+	match ParseAny(urn) {
+		.Ok(u) => t.Assert(u.Equals(u5))
+		.Err(e) => t.Fail(e)
+	}
+	match ParseAny(u5.ToString()) {
+		.Ok(u) => t.Assert(u.Equals(u5))
+		.Err(e) => t.Fail(e)
+	}
+	for bad in ["urn:oid:2ed6657d-e927-568b-95e1-2665a8aea6a2", "urn:uuid:short"] {
+		match ParseUrn(bad) {
+			.Ok(_) => t.Fail("invalid URN must fail: " + bad)
+			.Err(_) => {}
+		}
+	}
+}
