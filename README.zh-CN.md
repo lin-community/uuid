@@ -1,0 +1,76 @@
+# uuid
+
+[English](README.md) | 简体中文
+
+面向 [Lin](https://github.com/linlang-dev/lin) 编程语言（`>=0.22.0`）的零依赖纯 Lin RFC 9562 UUID 生成、解析、格式化与字节/URN 转换库。
+
+## 核心特性
+
+- **完整覆盖 RFC 9562 版本**：
+  - **v1**：格里高利历 100ns 时间戳 + 时钟序列 + 48 位节点标识（`V1`）。
+  - **v3 / v5**：基于 MD5（`V3`、`V3String`）与 SHA-1（`V5`、`V5String`）的确定性命名空间 UUID。
+  - **v4**：随机 UUID（`NewV4`、`V4`）。
+  - **v6**：字段重排可按字典序排序的格里高利历时间戳 UUID（`V6`）。
+  - **v7**：基于 Unix 毫秒时间戳有序生成的 UUID（`NewV7`、`V7`）。
+  - **v8**：自定义 128 位 UUID 并自动写入 RFC 9562 版本与变体位（`V8`）。
+  - **哨兵值**：`Nil()`（全 `0`）与 `Max()`（全 `0xFF`）。
+- **标准命名空间**：内置 `NamespaceDns()`、`NamespaceUrl()`、`NamespaceOid()` 与 `NamespaceX500()`。
+- **规范字符串、URN 与原始字节**：
+  - `Parse`、`ParseUrn`（大小写不敏感 `urn:uuid:...`）、`ParseAny`（同时接受规范格式与 URN）及 `IsValid`。
+  - `ToString`、`ToUrn`、`FromBytes`、`FromSlice` 与 `ToBytes`（16 字节大端序）。
+- **属性检查与辅助函数**：`Version`、`Variant`、`IsNil`、`Equals`、`UnixMillisToGregorian100ns` 与 `GREGORIAN_UNIX_OFFSET_100NS`。
+- **纯 Lin**：零第三方依赖、零 FFI、零 `unsafe`。
+
+> **安全说明**：本包内置的 MD5 与 SHA-1 仅用于确定性 RFC 9562 v3/v5 命名空间 UUID 生成，严禁用于密码存储、数字签名或通用密码学哈希。
+
+## 安装
+
+在 `lin.toml` 中添加依赖：
+
+```toml
+[dependencies]
+"lin-community/uuid" = "0.1.4"
+```
+
+```bash
+lin fetch
+```
+
+## 使用示例
+
+```lin
+import uuid
+
+pub fun Main() -> I64 {
+	let id4 = uuid.NewV4()
+	let id7 = uuid.NewV7()
+	Println("v4: ${id4.ToString()}")
+	Println("v7: ${id7.ToString()}")
+
+	// 确定性 RFC 9562 v5 命名空间 UUID
+	let id5 = uuid.V5String(uuid.NamespaceDns(), "www.example.com")
+	Println("v5 URN: ${id5.ToUrn()}")
+
+	// 解析规范字符串或 URN
+	let parsed = match uuid.ParseAny(id5.ToUrn()) {
+		.Ok(u) => u
+		.Err(_) => return 1
+	}
+	let raw: Array[U8, 16] = parsed.ToBytes()
+	let roundTrip = uuid.FromBytes(raw)
+	Println("equal: ${roundTrip.Equals(id5)}")
+	0
+}
+```
+
+## 公开 API
+
+- **常量**：`GREGORIAN_UNIX_OFFSET_100NS`
+- **生成器**：`Nil()`、`Max()`、`NewV4()`、`V4(var rng)`、`NewV7()`、`V7(unixMs, var rng)`、`V1(timestamp100ns, clockSeq, node)`、`V6(timestamp100ns, clockSeq, node)`、`V3(ns, name)`、`V3String(ns, name)`、`V5(ns, name)`、`V5String(ns, name)`、`V8(custom)`
+- **标准命名空间**：`NamespaceDns()`、`NamespaceUrl()`、`NamespaceOid()`、`NamespaceX500()`
+- **解析与转换**：`Parse(s)`、`ParseUrn(s)`、`ParseAny(s)`、`IsValid(s)`、`FromBytes(bytes)`、`FromSlice(slice)`、`UnixMillisToGregorian100ns(unixMs)`
+- **`Uuid` 方法**：`ToString()`、`ToUrn()`、`ToBytes()`、`Version()`、`Variant()`、`IsNil()`、`Equals(other)`
+
+## 许可证
+
+Apache-2.0
