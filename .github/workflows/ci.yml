@@ -1,0 +1,172 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  LIN_VERSION: "0.22.0-rc.1"
+
+jobs:
+  check:
+    name: Check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - name: Configure LF line endings on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+
+      - name: Install Lin (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          LIN_NO_MODIFY_PATH=1 LIN_VERSION="${LIN_VERSION}" curl -fsSL https://linlang-dev.github.io/lin/install.sh | sh
+          echo "$HOME/.lin/bin" >> "$GITHUB_PATH"
+          echo "LIN_HOME=$HOME/.lin" >> "$GITHUB_ENV"
+
+      - name: Install Lin (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:LIN_NO_MODIFY_PATH = "1"
+          $env:LIN_VERSION = "${{ env.LIN_VERSION }}"
+          irm https://linlang-dev.github.io/lin/install.ps1 | iex
+          "$HOME\.lin\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          Add-Content -Path $env:GITHUB_ENV -Value "LIN_HOME=$HOME\.lin"
+
+      - name: Verify Lin version
+        run: lin --version
+
+      - name: Format check
+        run: lin fmt --check .
+
+      - name: Type check
+        run: lin check --deny-warnings .
+
+      - name: Run tests
+        run: lin test --no-cache -v .
+
+      - name: Run tests with race detector
+        if: runner.os == 'Linux'
+        run: lin test --no-cache --race -v .
+
+      - name: Pure-Lin boundary & SAFETY scan
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys
+
+          def strip_comments_and_strings(line):
+              out = []
+              i = 0
+              in_str = False
+              n = len(line)
+              while i < n:
+                  c = line[i]
+                  if in_str:
+                      if c == "\\" and i + 1 < n:
+                          i += 2
+                          continue
+                      if c == '"':
+                          in_str = False
+                      i += 1
+                  else:
+                      if c == "/" and i + 1 < n and line[i + 1] == "/":
+                          break
+                      if c == '"':
+                          in_str = True
+                          out.append(" ")
+                          i += 1
+                      else:
+                          out.append(c)
+                          i += 1
+              return "".join(out)
+
+          ffi_hits = []
+          missing = []
+          src = pathlib.Path("src")
+          for p in sorted(src.rglob("*.lin")):
+              if p.name.endswith("_test.lin") or p.name.endswith("_bench_test.lin"):
+                  continue
+              lines = p.read_text(encoding="utf-8").splitlines()
+              codes = [strip_comments_and_strings(ln) for ln in lines]
+              fixed_stack = []
+              brace_depth = 0
+              for i, (raw, code) in enumerate(zip(lines, codes)):
+                  if re.search(r"\bfixed\s*\(", code):
+                      has_safety = any("SAFETY:" in lines[j] for j in range(max(0, i - 6), i + 1))
+                      fixed_stack.append((brace_depth, has_safety))
+                  opens = code.count("{")
+                  closes = code.count("}")
+                  brace_depth += opens - closes
+                  while fixed_stack and brace_depth <= fixed_stack[-1][0]:
+                      fixed_stack.pop()
+                  if re.search(r"std\.ffi|core\.ffi|@Extern|@Link|\bcurl\b|\bstty\b", code):
+                      ffi_hits.append(f"{p.as_posix()}:{i + 1}: {raw.strip()}")
+                  if re.search(r"\bunsafe\b", code):
+                      ok = "SAFETY:" in "\n".join(lines[max(0, i - 3):i + 2])
+                      if not ok and any(h for _, h in fixed_stack):
+                          ok = True
+                      if not ok and "unsafe" in code and "{" in code:
+                          depth = 0
+                          for j in range(i, min(len(lines), i + 25)):
+                              if "SAFETY:" in lines[j]:
+                                  ok = True
+                                  break
+                              depth += codes[j].count("{") - codes[j].count("}")
+                              if j > i and depth <= 0:
+                                  break
+                      if not ok:
+                          missing.append(f"{p.as_posix()}:{i + 1}: {raw.strip()}")
+          if ffi_hits:
+              print("ERROR: non-test source violates pure-Lin boundary:")
+              for h in ffi_hits:
+                  print(" ", h)
+              sys.exit(1)
+          if missing:
+              print("ERROR: unsafe usage missing // SAFETY: comment:")
+              for m in missing:
+                  print(" ", m)
+              sys.exit(1)
+          print("Pure-Lin boundary & SAFETY scan passed.")
+          PY
+
+      - name: Source file size ratchet (<=600L + legacy non-regression)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+          ALLOWLIST = {
+              "src/rfc9562.lin": 604,
+          }
+          bad = []
+          for p in sorted(pathlib.Path(".").rglob("*.lin")):
+              parts = p.relative_to(".").parts
+              if ".lin" in parts or ".git" in parts:
+                  continue
+              rel = p.relative_to(".").as_posix()
+              n = len(p.read_text(encoding="utf-8").splitlines())
+              limit = ALLOWLIST.get(rel, 600)
+              if n > limit:
+                  bad.append(f"{rel}: {n} > {limit}")
+          if bad:
+              print("ERROR: .lin file line-limit regression:")
+              for b in bad:
+                  print(" ", b)
+              sys.exit(1)
+          print("Line-limit ratchet passed (no new >600L files, no legacy growth).")
+          PY
