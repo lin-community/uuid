@@ -53,14 +53,21 @@ jobs:
         run: lin fmt --check .
 
       - name: Type check
-        run: lin check --deny-warnings .
+        run: lin check --deny-warnings --include-tests .
 
       - name: Run tests
         run: lin test --no-cache -v .
 
+      - name: Run tests (opt speed)
+        run: lin test --no-cache --opt speed -v .
+
       - name: Run tests with race detector
         if: runner.os == 'Linux'
         run: lin test --no-cache --race -v .
+
+      - name: Run tests with UBSan
+        if: runner.os == 'Linux'
+        run: lin test --no-cache --ubsan -v .
 
       - name: Pure-Lin boundary & SAFETY scan
         if: runner.os == 'Linux'
@@ -144,15 +151,12 @@ jobs:
           print("Pure-Lin boundary & SAFETY scan passed.")
           PY
 
-      - name: Source file size ratchet (<=600L + legacy non-regression)
+      - name: Source file size ratchet (<=600L)
         if: runner.os == 'Linux'
         shell: bash
         run: |
           python3 - <<'PY'
           import pathlib, sys
-          ALLOWLIST = {
-              "src/rfc9562.lin": 604,
-          }
           bad = []
           for p in sorted(pathlib.Path(".").rglob("*.lin")):
               parts = p.relative_to(".").parts
@@ -160,13 +164,12 @@ jobs:
                   continue
               rel = p.relative_to(".").as_posix()
               n = len(p.read_text(encoding="utf-8").splitlines())
-              limit = ALLOWLIST.get(rel, 600)
-              if n > limit:
-                  bad.append(f"{rel}: {n} > {limit}")
+              if n > 600:
+                  bad.append(f"{rel}: {n} > 600")
           if bad:
-              print("ERROR: .lin file line-limit regression:")
+              print("ERROR: .lin file exceeds 600L limit:")
               for b in bad:
                   print(" ", b)
               sys.exit(1)
-          print("Line-limit ratchet passed (no new >600L files, no legacy growth).")
+          print("Line-limit ratchet passed (all .lin files <= 600L).")
           PY

@@ -1,0 +1,346 @@
+//! RFC 9562 UUID v3 (MD5) and v5 (SHA-1) deterministic namespace generators.
+//!
+//! Security note: MD5 and SHA-1 implemented here are strictly for deterministic
+//! RFC 9562 V3/V5 namespace UUID generation and MUST NOT be used for passwords,
+//! signatures, or general cryptographic hashing.
+
+// --- RFC 1321 MD5 (strictly for RFC 9562 UUIDv3 namespace hashing, zero-alloc streaming) ---
+
+@NoGC
+fun Rotl32(x: U32, n: U32) -> U32 {
+	(x << n) | (x >> (32u32 - n))
+}
+
+const MD5_K: Slice[U32] = [
+	0xd76aa478u32, 0xe8c7b756u32, 0x242070dbu32, 0xc1bdceeeu32, 0xf57c0fafu32, 0x4787c62au32,
+	0xa8304613u32, 0xfd469501u32, 0x698098d8u32, 0x8b44f7afu32, 0xffff5bb1u32, 0x895cd7beu32,
+	0x6b901122u32, 0xfd987193u32, 0xa679438eu32, 0x49b40821u32, 0xf61e2562u32, 0xc040b340u32,
+	0x265e5a51u32, 0xe9b6c7aau32, 0xd62f105du32, 0x02441453u32, 0xd8a1e681u32, 0xe7d3fbc8u32,
+	0x21e1cde6u32, 0xc33707d6u32, 0xf4d50d87u32, 0x455a14edu32, 0xa9e3e905u32, 0xfcefa3f8u32,
+	0x676f02d9u32, 0x8d2a4c8au32, 0xfffa3942u32, 0x8771f681u32, 0x6d9d6122u32, 0xfde5380cu32,
+	0xa4beea44u32, 0x4bdecfa9u32, 0xf6bb4b60u32, 0xbebfbc70u32, 0x289b7ec6u32, 0xeaa127fau32,
+	0xd4ef3085u32, 0x04881d05u32, 0xd9d4d039u32, 0xe6db99e5u32, 0x1fa27cf8u32, 0xc4ac5665u32,
+	0xf4292244u32, 0x432aff97u32, 0xab9423a7u32, 0xfc93a039u32, 0x655b59c3u32, 0x8f0ccc92u32,
+	0xffeff47du32, 0x85845dd1u32, 0x6fa87e4fu32, 0xfe2ce6e0u32, 0xa3014314u32, 0x4e0811a1u32,
+	0xf7537e82u32, 0xbd3af235u32, 0x2ad7d2bbu32, 0xeb86d391u32,
+]
+
+const MD5_S: Slice[U32] = [
+	7u32, 12u32, 17u32, 22u32, 7u32, 12u32, 17u32, 22u32, 7u32, 12u32, 17u32, 22u32, 7u32, 12u32,
+	17u32, 22u32, 5u32, 9u32, 14u32, 20u32, 5u32, 9u32, 14u32, 20u32, 5u32, 9u32, 14u32, 20u32,
+	5u32, 9u32, 14u32, 20u32, 4u32, 11u32, 16u32, 23u32, 4u32, 11u32, 16u32, 23u32, 4u32, 11u32,
+	16u32, 23u32, 4u32, 11u32, 16u32, 23u32, 6u32, 10u32, 15u32, 21u32, 6u32, 10u32, 15u32, 21u32,
+	6u32, 10u32, 15u32, 21u32, 6u32, 10u32, 15u32, 21u32,
+]
+
+@NoGC
+fun Md5CompressBlock(var state: Array[U32, 4], blk: Slice[U8]) {
+	var m = Array[U32, 16].Zero()
+	var j: I64 = 0
+	for j < 16 {
+		let base = j * 4
+		m[j] = (blk[base] as U32) | ((blk[base + 1] as U32) << 8u32) |
+			((blk[base + 2] as U32) << 16u32) | ((blk[base + 3] as U32) << 24u32)
+		j += 1
+	}
+	let ks = MD5_K
+	let ss = MD5_S
+	var a = state[0]
+	var b = state[1]
+	var c = state[2]
+	var d = state[3]
+
+	// Phase 1: i = 0..15, g = i
+	var i: I64 = 0
+	for i < 16 {
+		let f = ((b & c) | (~b & d)) + a + ks[i] + m[i]
+		a = d
+		d = c
+		c = b
+		b = b + Rotl32(f, ss[i])
+		i += 1
+	}
+	// Phase 2: i = 16..31, g = (5*i + 1) & 15
+	var g: I64 = 1
+	for i < 32 {
+		let f = ((d & b) | (~d & c)) + a + ks[i] + m[g]
+		a = d
+		d = c
+		c = b
+		b = b + Rotl32(f, ss[i])
+		g = g + 5 & 15
+		i += 1
+	}
+	// Phase 3: i = 32..47, g = (3*i + 5) & 15
+	g = 5
+	for i < 48 {
+		let f = (b ^ c ^ d) + a + ks[i] + m[g]
+		a = d
+		d = c
+		c = b
+		b = b + Rotl32(f, ss[i])
+		g = g + 3 & 15
+		i += 1
+	}
+	// Phase 4: i = 48..63, g = (7*i) & 15
+	g = 0
+	for i < 64 {
+		let f = (c ^ (b | ~d)) + a + ks[i] + m[g]
+		a = d
+		d = c
+		c = b
+		b = b + Rotl32(f, ss[i])
+		g = g + 7 & 15
+		i += 1
+	}
+
+	state[0] = state[0] + a
+	state[1] = state[1] + b
+	state[2] = state[2] + c
+	state[3] = state[3] + d
+}
+
+@NoGC
+fun Md5NsName16(ns: Array[U8, 16], name: Slice[U8]) -> Array[U8, 16] {
+	var state: Array[U32, 4] = [0x67452301u32, 0xefcdab89u32, 0x98badcfeu32, 0x10325476u32]
+	var block = Array[U8, 64].Zero()
+	var i: I64 = 0
+	for i < 16 {
+		block[i] = ns[i]
+		i += 1
+	}
+	var pos: I64 = 16
+	let n = name.Len()
+	var off: I64 = 0
+	for off < n {
+		if pos == 0 && n - off >= 64 {
+			Md5CompressBlock(var state, name[off..off + 64])
+			off += 64
+		} else {
+			var take = 64 - pos
+			if take > n - off {
+				take = n - off
+			}
+			var k: I64 = 0
+			for k < take {
+				block[pos + k] = name[off + k]
+				k += 1
+			}
+			pos += take
+			off += take
+			if pos == 64 {
+				Md5CompressBlock(var state, block.AsSlice())
+				pos = 0
+			}
+		}
+	}
+	block[pos] = 0x80u8
+	pos += 1
+	if pos > 56 {
+		for pos < 64 {
+			block[pos] = 0u8
+			pos += 1
+		}
+		Md5CompressBlock(var state, block.AsSlice())
+		pos = 0
+	}
+	for pos < 56 {
+		block[pos] = 0u8
+		pos += 1
+	}
+	let bitLen = (16 + n) as U64 * 8u64
+	block[56] = (bitLen & 0xFFu64) as U8
+	block[57] = ((bitLen >> 8u64) & 0xFFu64) as U8
+	block[58] = ((bitLen >> 16u64) & 0xFFu64) as U8
+	block[59] = ((bitLen >> 24u64) & 0xFFu64) as U8
+	block[60] = ((bitLen >> 32u64) & 0xFFu64) as U8
+	block[61] = ((bitLen >> 40u64) & 0xFFu64) as U8
+	block[62] = ((bitLen >> 48u64) & 0xFFu64) as U8
+	block[63] = ((bitLen >> 56u64) & 0xFFu64) as U8
+	Md5CompressBlock(var state, block.AsSlice())
+
+	let w0 = state[0]
+	let w1 = state[1]
+	let w2 = state[2]
+	let w3 = state[3]
+	[
+		(w0 & 0xFFu32) as U8, ((w0 >> 8u32) & 0xFFu32) as U8, ((w0 >> 16u32) & 0xFFu32) as U8,
+		((w0 >> 24u32) & 0xFFu32) as U8, (w1 & 0xFFu32) as U8, ((w1 >> 8u32) & 0xFFu32) as U8,
+		((w1 >> 16u32) & 0xFFu32) as U8, ((w1 >> 24u32) & 0xFFu32) as U8, (w2 & 0xFFu32) as U8,
+		((w2 >> 8u32) & 0xFFu32) as U8, ((w2 >> 16u32) & 0xFFu32) as U8,
+		((w2 >> 24u32) & 0xFFu32) as U8, (w3 & 0xFFu32) as U8, ((w3 >> 8u32) & 0xFFu32) as U8,
+		((w3 >> 16u32) & 0xFFu32) as U8, ((w3 >> 24u32) & 0xFFu32) as U8,
+	]
+}
+
+// --- FIPS 180-4 SHA-1 (strictly for RFC 9562 UUIDv5 namespace hashing, zero-alloc streaming) ---
+
+@NoGC
+fun Sha1CompressBlock(var state: Array[U32, 5], blk: Slice[U8]) {
+	var w = Array[U32, 80].Zero()
+	var j: I64 = 0
+	for j < 16 {
+		let base = j * 4
+		w[j] = ((blk[base] as U32) << 24u32) | ((blk[base + 1] as U32) << 16u32) |
+			((blk[base + 2] as U32) << 8u32) | (blk[base + 3] as U32)
+		j += 1
+	}
+	for j < 80 {
+		w[j] = Rotl32(w[j - 3] ^ w[j - 8] ^ w[j - 14] ^ w[j - 16], 1u32)
+		j += 1
+	}
+	var a = state[0]
+	var b = state[1]
+	var c = state[2]
+	var d = state[3]
+	var e = state[4]
+
+	var i: I64 = 0
+	for i < 20 {
+		let tmp = Rotl32(a, 5u32) + ((b & c) | (~b & d)) + e + 0x5a827999u32 + w[i]
+		e = d
+		d = c
+		c = Rotl32(b, 30u32)
+		b = a
+		a = tmp
+		i += 1
+	}
+	for i < 40 {
+		let tmp = Rotl32(a, 5u32) + (b ^ c ^ d) + e + 0x6ed9eba1u32 + w[i]
+		e = d
+		d = c
+		c = Rotl32(b, 30u32)
+		b = a
+		a = tmp
+		i += 1
+	}
+	for i < 60 {
+		let tmp = Rotl32(a, 5u32) + ((b & c) | (b & d) | (c & d)) + e + 0x8f1bbcdcu32 + w[i]
+		e = d
+		d = c
+		c = Rotl32(b, 30u32)
+		b = a
+		a = tmp
+		i += 1
+	}
+	for i < 80 {
+		let tmp = Rotl32(a, 5u32) + (b ^ c ^ d) + e + 0xca62c1d6u32 + w[i]
+		e = d
+		d = c
+		c = Rotl32(b, 30u32)
+		b = a
+		a = tmp
+		i += 1
+	}
+
+	state[0] = state[0] + a
+	state[1] = state[1] + b
+	state[2] = state[2] + c
+	state[3] = state[3] + d
+	state[4] = state[4] + e
+}
+
+@NoGC
+fun Sha1NsName16(ns: Array[U8, 16], name: Slice[U8]) -> Array[U8, 16] {
+	var state: Array[U32, 5] = [
+		0x67452301u32, 0xefcdab89u32, 0x98badcfeu32, 0x10325476u32, 0xc3d2e1f0u32,
+	]
+	var block = Array[U8, 64].Zero()
+	var i: I64 = 0
+	for i < 16 {
+		block[i] = ns[i]
+		i += 1
+	}
+	var pos: I64 = 16
+	let n = name.Len()
+	var off: I64 = 0
+	for off < n {
+		if pos == 0 && n - off >= 64 {
+			Sha1CompressBlock(var state, name[off..off + 64])
+			off += 64
+		} else {
+			var take = 64 - pos
+			if take > n - off {
+				take = n - off
+			}
+			var k: I64 = 0
+			for k < take {
+				block[pos + k] = name[off + k]
+				k += 1
+			}
+			pos += take
+			off += take
+			if pos == 64 {
+				Sha1CompressBlock(var state, block.AsSlice())
+				pos = 0
+			}
+		}
+	}
+	block[pos] = 0x80u8
+	pos += 1
+	if pos > 56 {
+		for pos < 64 {
+			block[pos] = 0u8
+			pos += 1
+		}
+		Sha1CompressBlock(var state, block.AsSlice())
+		pos = 0
+	}
+	for pos < 56 {
+		block[pos] = 0u8
+		pos += 1
+	}
+	let bitLen = (16 + n) as U64 * 8u64
+	block[56] = ((bitLen >> 56u64) & 0xFFu64) as U8
+	block[57] = ((bitLen >> 48u64) & 0xFFu64) as U8
+	block[58] = ((bitLen >> 40u64) & 0xFFu64) as U8
+	block[59] = ((bitLen >> 32u64) & 0xFFu64) as U8
+	block[60] = ((bitLen >> 24u64) & 0xFFu64) as U8
+	block[61] = ((bitLen >> 16u64) & 0xFFu64) as U8
+	block[62] = ((bitLen >> 8u64) & 0xFFu64) as U8
+	block[63] = (bitLen & 0xFFu64) as U8
+	Sha1CompressBlock(var state, block.AsSlice())
+
+	let w0 = state[0]
+	let w1 = state[1]
+	let w2 = state[2]
+	let w3 = state[3]
+	[
+		((w0 >> 24u32) & 0xFFu32) as U8, ((w0 >> 16u32) & 0xFFu32) as U8,
+		((w0 >> 8u32) & 0xFFu32) as U8, (w0 & 0xFFu32) as U8, ((w1 >> 24u32) & 0xFFu32) as U8,
+		((w1 >> 16u32) & 0xFFu32) as U8, ((w1 >> 8u32) & 0xFFu32) as U8, (w1 & 0xFFu32) as U8,
+		((w2 >> 24u32) & 0xFFu32) as U8, ((w2 >> 16u32) & 0xFFu32) as U8,
+		((w2 >> 8u32) & 0xFFu32) as U8, (w2 & 0xFFu32) as U8, ((w3 >> 24u32) & 0xFFu32) as U8,
+		((w3 >> 16u32) & 0xFFu32) as U8, ((w3 >> 8u32) & 0xFFu32) as U8, (w3 & 0xFFu32) as U8,
+	]
+}
+
+/// Generates a deterministic RFC 9562 UUID v3 (MD5 hash of `namespace || name`).
+@NoGC
+pub fun V3(ns: Uuid, name: Slice[U8]) -> Uuid {
+	var d = Md5NsName16(ns.bytes, name)
+	d[6] = (d[6] & 0x0Fu8) | 0x30u8
+	d[8] = (d[8] & 0x3Fu8) | 0x80u8
+	Uuid{ bytes: d }
+}
+
+/// Generates a deterministic RFC 9562 UUID v3 from a UTF-8 `name` string.
+@NoGC
+pub fun V3String(ns: Uuid, name: String) -> Uuid {
+	V3(ns, name.Bytes())
+}
+
+/// Generates a deterministic RFC 9562 UUID v5 (SHA-1 hash of `namespace || name`).
+@NoGC
+pub fun V5(ns: Uuid, name: Slice[U8]) -> Uuid {
+	var d = Sha1NsName16(ns.bytes, name)
+	d[6] = (d[6] & 0x0Fu8) | 0x50u8
+	d[8] = (d[8] & 0x3Fu8) | 0x80u8
+	Uuid{ bytes: d }
+}
+
+/// Generates a deterministic RFC 9562 UUID v5 from a UTF-8 `name` string.
+@NoGC
+pub fun V5String(ns: Uuid, name: String) -> Uuid {
+	V5(ns, name.Bytes())
+}

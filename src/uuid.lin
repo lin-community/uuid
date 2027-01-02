@@ -1,7 +1,6 @@
 //! Pure-Lin RFC 9562 UUID v4 (random) and UUID v7 (time-ordered) generator and parser.
 
 import std.rand
-import std.time
 
 /// A 128-bit universally unique identifier (RFC 9562).
 pub struct Uuid {
@@ -96,170 +95,6 @@ pub fun NewV4() -> Uuid {
 		.Err(e) => panic "uuid: OS CSPRNG unavailable: ${e.ToString()}"
 	}
 	BuildV4FromU64(hi, lo)
-}
-
-const MAX_V7_TIME_MS: U64 = 0xFFFFFFFFFFFFu64
-const MAX_V7_SEQ: U16 = 0x0FFFu16
-
-struct V7ClockState {
-	lastMs: U64
-	lastSeq: U16
-	initialized: Bool
-}
-
-@When(BuildTarget.HAS_THREADS) {
-	let V7_GLOBAL_CLOCK: Mutex[V7ClockState] = Mutex[V7ClockState].New(V7ClockState{ lastMs: 0u64; lastSeq: 0u16; initialized: false })
-
-	fun NextV7ClockPair(seedSeq: U16) -> struct(U64, U16) {
-		V7_GLOBAL_CLOCK.With { st =>
-			let rawMs = time.SystemTime.Now().UnixMillis()
-			let nowMs = if rawMs < 0 {
-				0u64
-			} else {
-				(rawMs as U64) & MAX_V7_TIME_MS
-			}
-			if !st.initialized || nowMs > st.lastMs {
-				st.lastMs = nowMs
-				st.lastSeq = seedSeq
-				st.initialized = true
-			} else if st.lastSeq < MAX_V7_SEQ {
-				st.lastSeq = st.lastSeq + 1u16
-			} else {
-				st.lastMs = st.lastMs + 1u64 & MAX_V7_TIME_MS
-				st.lastSeq = 0u16
-			}
-			.(st.lastMs, st.lastSeq)
-		}
-	}
-}
-
-@When(!BuildTarget.HAS_THREADS) {
-	// SAFETY: guarded by @When(!BuildTarget.HAS_THREADS), so execution is strictly single-threaded.
-	unsafe var v7SingleClock: V7ClockState = V7ClockState{ lastMs: 0u64; lastSeq: 0u16; initialized: false }
-
-	fun NextV7ClockPair(seedSeq: U16) -> struct(U64, U16) {
-		let rawMs = time.SystemTime.Now().UnixMillis()
-		let nowMs = if rawMs < 0 {
-			0u64
-		} else {
-			(rawMs as U64) & MAX_V7_TIME_MS
-		}
-		// SAFETY: guarded by @When(!BuildTarget.HAS_THREADS), so execution is strictly single-threaded.
-		unsafe {
-			if !v7SingleClock.initialized || nowMs > v7SingleClock.lastMs {
-				v7SingleClock.lastMs = nowMs
-				v7SingleClock.lastSeq = seedSeq
-				v7SingleClock.initialized = true
-			} else if v7SingleClock.lastSeq < MAX_V7_SEQ {
-				v7SingleClock.lastSeq = v7SingleClock.lastSeq + 1u16
-			} else {
-				v7SingleClock.lastMs = v7SingleClock.lastMs + 1u64 & MAX_V7_TIME_MS
-				v7SingleClock.lastSeq = 0u16
-			}
-			.(v7SingleClock.lastMs, v7SingleClock.lastSeq)
-		}
-	}
-}
-
-@NoGC
-fun BuildV7FromU64(ms: U64, seq12: U16, rand62: U64) -> Uuid {
-	let clampedMs = ms & MAX_V7_TIME_MS
-	Uuid{
-		bytes: [
-			((clampedMs >> 40u64) & 0xFFu64) as U8,
-			((clampedMs >> 32u64) & 0xFFu64) as U8,
-			((clampedMs >> 24u64) & 0xFFu64) as U8,
-			((clampedMs >> 16u64) & 0xFFu64) as U8,
-			((clampedMs >> 8u64) & 0xFFu64) as U8,
-			(clampedMs & 0xFFu64) as U8,
-			(((seq12 >> 8u16) & 0x0Fu16) | 0x70u16) as U8,
-			(seq12 & 0xFFu16) as U8,
-			(((rand62 >> 56u64) & 0x3Fu64) | 0x80u64) as U8,
-			((rand62 >> 48u64) & 0xFFu64) as U8,
-			((rand62 >> 40u64) & 0xFFu64) as U8,
-			((rand62 >> 32u64) & 0xFFu64) as U8,
-			((rand62 >> 24u64) & 0xFFu64) as U8,
-			((rand62 >> 16u64) & 0xFFu64) as U8,
-			((rand62 >> 8u64) & 0xFFu64) as U8,
-			(rand62 & 0xFFu64) as U8,
-		]
-	}
-}
-
-/// Generates a time-ordered RFC 9562 UUID v7 from a 48-bit millisecond timestamp and `rng`.
-pub fun V7(unixMs: U64, var rng: rand.Rng) -> Uuid {
-	let r0 = rng.NextU64()
-	let r1 = rng.NextU64()
-	BuildV7FromU64(unixMs, (r0 & 0x0FFFu64) as U16, r1)
-}
-
-/// Generates a thread-safe, strictly monotonic RFC 9562 UUID v7 using Unix epoch milliseconds,
-/// a 12-bit same-millisecond monotonic counter (RFC 9562 §6.2 Method 1), and OS CSPRNG entropy.
-///
-/// Panics if the OS cryptographic random source fails.
-pub fun NewV7() -> Uuid {
-	let r0 = match rand.U64() {
-		.Ok(v) => v
-		.Err(e) => panic "uuid: OS CSPRNG unavailable: ${e.ToString()}"
-	}
-	let r1 = match rand.U64() {
-		.Ok(v) => v
-		.Err(e) => panic "uuid: OS CSPRNG unavailable: ${e.ToString()}"
-	}
-	// Seed rand_a with MSB=0 (0..0x7FF) on new millisecond so >=2048 same-ms increments fit before ms rollover.
-	let seedSeq: U16 = (r0 & 0x07FFu64) as U16
-	let pair = NextV7ClockPair(seedSeq)
-	BuildV7FromU64(pair.0, pair.1, r1)
-}
-
-/// Stateful deterministic RFC 9562 §6.2 monotonic UUID v7 generator.
-pub struct MonotonicV7 {
-	rng: rand.Rng
-	lastMs: U64
-	lastSeq: U16
-	initialized: Bool
-}
-
-def MonotonicV7 {
-	/// Creates a deterministic monotonic UUID v7 generator seeded with `seed`.
-	pub fun New(seed: U64) -> MonotonicV7 {
-		MonotonicV7{
-			rng: rand.Rng.FromSeed(seed)
-			lastMs: 0u64
-			lastSeq: 0u16
-			initialized: false
-		}
-	}
-
-	/// Generates the next strictly increasing UUID v7 at timestamp `unixMs`.
-	pub fun NextAt(var self, unixMs: U64) -> Uuid {
-		let ms = unixMs & MAX_V7_TIME_MS
-		let r0 = self.rng.NextU64()
-		let r1 = self.rng.NextU64()
-		let seedSeq: U16 = (r0 & 0x07FFu64) as U16
-		if !self.initialized || ms > self.lastMs {
-			self.lastMs = ms
-			self.lastSeq = seedSeq
-			self.initialized = true
-		} else if self.lastSeq < MAX_V7_SEQ {
-			self.lastSeq = self.lastSeq + 1u16
-		} else {
-			self.lastMs = self.lastMs + 1u64 & MAX_V7_TIME_MS
-			self.lastSeq = 0u16
-		}
-		BuildV7FromU64(self.lastMs, self.lastSeq, r1)
-	}
-
-	/// Generates the next strictly increasing UUID v7 using the current Unix epoch milliseconds.
-	pub fun Next(var self) -> Uuid {
-		let rawMs = time.SystemTime.Now().UnixMillis()
-		let ms = if rawMs < 0 {
-			0u64
-		} else {
-			(rawMs as U64) & MAX_V7_TIME_MS
-		}
-		self.NextAt(ms)
-	}
 }
 
 /// Parses a canonical 36-byte hyphenated UUID ASCII slice (`xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`).
@@ -392,6 +227,22 @@ def Uuid {
 	@NoGC
 	pub fun Version(self) -> I64 {
 		((self.bytes[6] as I64) >> 4) & 15
+	}
+
+	/// Returns the RFC 9562 variant bits (`2` for `10xx` standard RFC 4122/9562 UUIDs).
+	@NoGC
+	pub fun Variant(self) -> I64 {
+		let b = self.bytes[8] as I64
+		if (b & 0x80) == 0 {
+			return 0
+		}
+		if (b & 0xC0) == 0x80 {
+			return 2
+		}
+		if (b & 0xE0) == 0xC0 {
+			return 6
+		}
+		7
 	}
 
 	/// Returns `true` if all 16 bytes are zero (Nil UUID).

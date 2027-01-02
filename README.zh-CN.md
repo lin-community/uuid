@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-面向 [Lin](https://github.com/linlang-dev/lin) 编程语言（`>=0.22.0-rc.1`）的零依赖纯 Lin RFC 9562 UUID 生成、解析、格式化与字节/URN 转换库。
+面向 [Lin](https://github.com/linlang-dev/lin) 编程语言（`>=0.22.0`）的零依赖纯 Lin RFC 9562 UUID 生成、解析、格式化与字节/URN 转换库。
 
 ## 核心特性
 
@@ -29,7 +29,7 @@
 
 ```toml
 [dependencies]
-"lin-community/uuid" = "0.1.6"
+"lin-community/uuid" = "0.1.8"
 ```
 
 ```bash
@@ -73,21 +73,21 @@ pub fun Main() -> I64 {
 
 ## 性能基准
 
-在 `Lin 0.22.0-rc.1`（`aarch64-macos`，`--opt speed --samples 5 --time 300ms`）下实测：
+在 `Lin 0.22.0`（`aarch64-macos`，`--opt speed --samples 3 --time 100ms`）下实测：
 
-| 基准测试 | `0.1.5` 中位数 | `0.1.6` 中位数 | 加速比 | B/op (`0.1.5 -> 0.1.6`) | allocs/op (`0.1.5 -> 0.1.6`) |
+| 基准测试 | `0.1.8` 中位数 | ± | 吞吐量 | B/op | allocs/op |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `BenchUuidV4` | 18.8 ns | **14.3 ns** | **1.31x** | 0 B -> 0 B | 0 -> 0 |
-| `BenchUuidNewV4` | 418.2 ns | **88.8 ns** | **4.71x** | 64 B -> **0 B** | 2 -> **0** |
-| `BenchUuidV7` | 17.6 ns | **14.8 ns** | **1.19x** | 0 B -> 0 B | 0 -> 0 |
-| `BenchUuidNewV7` | 367.3 ns | **165.9 ns** | **2.21x** | 65 B -> **0 B** | 2 -> **0** |
-| `BenchUuidV3` | 1.5 us | **427.3 ns** | **3.51x** | 240 B -> **0 B** | 4 -> **0** |
-| `BenchUuidV5` | 2.0 us | **519.4 ns** | **3.85x** | 243 B -> **0 B** | 4 -> **0** |
-| `BenchUuidToString` | 113.2 ns | **106.4 ns** | **1.06x** | 48 B -> 48 B | 1 -> 1 |
-| `BenchUuidFormatInto` | - | **51.2 ns** | - | **0 B** | **0** |
-| `BenchUuidToUrn` | 220.6 ns | **117.8 ns** | **1.87x** | 96 B -> 48 B | 2 -> 1 |
-| `BenchUuidParse` | 83.6 ns | **54.0 ns** | **1.55x** | 0 B -> 0 B | 0 -> 0 |
-| `BenchUuidParseUrn` | 99.8 ns | **74.4 ns** | **1.34x** | 0 B -> 0 B | 0 -> 0 |
+| `BenchUuidV4` | **15.5 ns** | 1.1% | - | 0 B | 0 |
+| `BenchUuidNewV4` | **90.4 ns** | 0.3% | - | 0 B | 0 |
+| `BenchUuidV7` | **16.1 ns** | 1.0% | - | 0 B | 0 |
+| `BenchUuidNewV7` | **172.0 ns** | 0.5% | - | 0 B | 0 |
+| `BenchUuidV3` | **436.1 ns** | 0.6% | - | 0 B | 0 |
+| `BenchUuidV5` | **525.3 ns** | 0.1% | - | 0 B | 0 |
+| `BenchUuidToString` | **107.4 ns** | 1.0% | 319.5 MB/s | 48 B | 1 |
+| `BenchUuidFormatInto` | **56.0 ns** | 1.4% | 613.2 MB/s | 0 B | 0 |
+| `BenchUuidToUrn` | **128.0 ns** | 0.8% | 335.4 MB/s | 48 B | 1 |
+| `BenchUuidParse` | **63.1 ns** | 0.8% | 543.8 MB/s | 0 B | 0 |
+| `BenchUuidParseUrn` | **87.4 ns** | 3.0% | 490.8 MB/s | 0 B | 0 |
 
 ## 许可证
 

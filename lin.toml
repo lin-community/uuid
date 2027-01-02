@@ -1,6 +1,6 @@
 [package]
 name = "uuid"
-version = "0.1.7"
+version = "0.1.8"
 lin = ">=0.22.0"
 entry = "src"
 description = "Pure-Lin RFC 9562 UUID v4 (random) and UUID v7 (time-ordered) generator and parser."
